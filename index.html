@@ -1808,12 +1808,12 @@ try { if (window.top !== window.self) { window.top.location = window.self.locati
     border-radius: 0 0 16px 16px;
   }
 
-  /* ── 저장본 비교 모달 (드라이브 최신본 vs 현재 화면) ── */
+  /* ── 저장본 비교 모달 (드라이브 저장본 vs 현재 화면) ── */
   .cmp-modal { max-width: 980px; width: 96vw; max-height: 92vh; display: flex; flex-direction: column; overflow: hidden; }
   .cmp-body { padding: 0; display: flex; flex-direction: column; min-height: 0; flex: 1; overflow: hidden; }
   .cmp-summary { display: flex; gap: 10px; padding: 14px 22px 8px; flex-wrap: wrap; }
   .cmp-filecard { flex: 1; min-width: 200px; background: var(--bg-2); border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; }
-  .cmp-filecard.remote { border-color: var(--navy); }
+  .cmp-filecard.newer { border-color: var(--navy); }   /* 내용이 더 나중에 고쳐진 쪽 */
   .cmp-filecard .t { font-size: 12.5px; font-weight: 800; color: var(--ink); display: flex; align-items: center; gap: 6px; }
   .cmp-filecard .m { font-size: 11.5px; color: var(--ink-soft); margin-top: 3px; }
   .cmp-newer { font-size: 10.5px; font-weight: 800; color: #fff; background: var(--navy); border-radius: 100px; padding: 1px 8px; }
@@ -1823,6 +1823,10 @@ try { if (window.top !== window.self) { window.top.location = window.self.locati
   .cmp-diffbar .dot.add { background: #16a34a; }
   .cmp-diffbar .dot.del { background: #e5484d; }
   .cmp-diffbar .dot.chg { background: #d97706; }
+  .cmp-warn {
+    margin: 0 22px 12px; padding: 8px 12px; border-radius: 9px; font-size: 12.5px; line-height: 1.6;
+    color: var(--ink); background: rgba(229,72,77,.09); border: 1px solid rgba(229,72,77,.35);
+  }
   .cmp-panes { display: flex; flex: 1; min-height: 0; border-top: 1px solid var(--line); }
   .cmp-pane { flex: 1; min-width: 0; display: flex; flex-direction: column; overflow: hidden; }
   .cmp-pane + .cmp-pane { border-left: 1px solid var(--line); }
@@ -1835,8 +1839,8 @@ try { if (window.top !== window.self) { window.top.location = window.self.locati
   .cmp-row .cmp-dot { width: 9px; height: 9px; border-radius: 50%; flex: 0 0 auto; border: 1px solid rgba(0,0,0,0.12); }
   .cmp-label { flex: 1 1 auto; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .cmp-row.added { background: rgba(22,163,74,.10); box-shadow: inset 3px 0 0 #16a34a; }
-  .cmp-row.removed { background: rgba(229,72,77,.10); box-shadow: inset 3px 0 0 #e5484d; color: var(--ink-soft); }
-  .cmp-row.removed .cmp-label { text-decoration: line-through; }
+  /* '이 기기에만 있는 노드' — 지워진 것이 아니므로 취소선·흐림 없이 색 띠로만 구분한다 */
+  .cmp-row.removed { background: rgba(229,72,77,.10); box-shadow: inset 3px 0 0 #e5484d; }
   .cmp-row.changed { background: rgba(245,158,11,.13); box-shadow: inset 3px 0 0 #d97706; }
   .cmp-tag { margin-left: auto; font-size: 10.5px; font-weight: 800; border-radius: 100px; padding: 1px 7px; flex: 0 0 auto; white-space: nowrap; }
   .cmp-tag.add { color: #16a34a; background: rgba(22,163,74,.14); }
@@ -2500,8 +2504,8 @@ const { useState, useEffect, useRef, useMemo, useCallback, useLayoutEffect } = R
    - 마이너(x.Y.0): 새 기능 추가, 기존과 호환
    - 패치(x.y.Z): 버그 수정, 미세 조정
    ============================================================ */
-const APP_VERSION = '3.115.0';
-const APP_BUILD_DATE = '2026-11-13';
+const APP_VERSION = '3.115.1';
+const APP_BUILD_DATE = '2026-12-24';
 
 // 'a.b.c' 형식 버전 비교 — a가 b보다 높으면 true (업그레이드 판정용. 다운그레이드/동일은 false)
 function isNewerVersion(a, b) {
@@ -3428,6 +3432,29 @@ function diffTrees(localRoot, remoteRoot) {
     added, removed, changed,
     sameRoot: localRoot.id === remoteRoot.id,
   };
+}
+
+// 트리(보관함 포함)의 노드에 남은 시각(createdAt/updatedAt) 중 가장 늦은 것(ms). 하나도 없으면 null.
+// 삭제·이동은 노드에 시각을 남기지 않으므로 "적어도 이때까지는 고쳤다"는 하한값이다.
+function treeLastEditTime(root) {
+  if (!root) return null;
+  let max = 0;
+  const see = (n) => {
+    const u = n.updatedAt ? Date.parse(n.updatedAt) : NaN;
+    const c = n.createdAt ? Date.parse(n.createdAt) : NaN;
+    if (u > max) max = u;
+    if (c > max) max = c;
+  };
+  walk(root, see);
+  if (Array.isArray(root.inbox)) root.inbox.forEach(it => { if (it && typeof it === 'object') walk(it, see); });
+  return max > 0 ? max : null;
+}
+// 드라이브 저장 파일(JSON)의 '내용이 마지막으로 고쳐진 시각'(ms) — 파일에 적힌 editedAt(v3.115.1~)을 먼저 보고,
+// 없으면(옛 버전·모바일이 올린 파일) 노드에 남은 시각으로 추정한다. 둘 다 없으면 null.
+function savedFileEditTime(data, tree) {
+  const t = (data && typeof data.editedAt === 'string') ? Date.parse(data.editedAt) : NaN;
+  if (Number.isFinite(t) && t > 0) return t;
+  return treeLastEditTime(tree);
 }
 
 // 좌우 비교 아웃라인 색칠용 — 노드 id별 상태 맵 { local:{id→status}, remote:{id→status} }
@@ -5589,9 +5616,9 @@ function CompareOutline({ root, statusMap }) {
           <div key={node.id} className={`cmp-row ${st}`} style={{ paddingLeft: 8 + depth * 18 }}>
             <span className="cmp-dot" style={{ background: node.color || 'var(--line)' }} />
             <span className="cmp-label">{node.label || '(빈 노드)'}</span>
-            {st === 'added' && <span className="cmp-tag add">새로 생김</span>}
-            {st === 'removed' && <span className="cmp-tag del">이쪽에만</span>}
-            {st === 'changed' && <span className="cmp-tag chg">변경됨</span>}
+            {st === 'added' && <span className="cmp-tag add">드라이브에만</span>}
+            {st === 'removed' && <span className="cmp-tag del">이 기기에만</span>}
+            {st === 'changed' && <span className="cmp-tag chg">이름 다름</span>}
           </div>
         );
       })}
@@ -6096,11 +6123,38 @@ function App() {
     lastSyncedTimeRef.current = t || null;
     try { idbSet('driveSyncedTime', t || null); } catch (e) {}
   };
+  // 이 기기에서 지금 문서의 내용을 마지막으로 바꾼 시각(ms) — 저장본 비교 창이 "어느 쪽 내용이 더 나중에
+  // 고쳐졌는지" 보여 주는 근거다(종전엔 로컬 쪽 시각이 아예 없어, 비교 없이 드라이브에 '더 최신'을 붙였다).
+  // 문서 id와 함께 들고 있어, 문서를 바꾼 뒤 옛 문서의 시각이 새 문서에 붙지 않는다.
+  // 새로고침 뒤에도 남도록 writeActiveDoc이 'editedAt:<문서id>' 키로 함께 기록한다.
+  const lastEditAtRef = useRef({ docId: null, at: 0 });
+  const EDITED_AT_KEY = (id) => 'editedAt:' + id;
+  const noteLocalEdit = (atMs) => {
+    lastEditAtRef.current = {
+      docId: currentDocIdRef.current,
+      at: (typeof atMs === 'number' && atMs > 0) ? atMs : Date.now(),
+    };
+  };
+  // 지금 문서의 '마지막 수정 시각'(ms). 기억해 둔 편집 시각(메모리 → 없으면 저장해 둔 값)과
+  // 노드에 남은 시각 중 늦은 쪽. 아무 기록도 없으면 null.
+  const getLocalEditTime = async (treeArg) => {
+    const id = currentDocIdRef.current;
+    const le = lastEditAtRef.current;
+    let at = 0;
+    if (le.docId === id && le.at > 0) at = le.at;
+    else if (id) {
+      const saved = await idbGet(EDITED_AT_KEY(id));
+      if (typeof saved === 'number' && saved > 0) at = saved;
+    }
+    at = Math.max(at, treeLastEditTime(treeArg) || 0);
+    // 시계가 빠른 다른 기기에서 넘어온 미래 시각은 '지금'으로 눌러 둔다
+    return at > 0 ? Math.min(at, Date.now()) : null;
+  };
   const isCheckingRemoteRef = useRef(false); // 외부 업데이트 확인 중복 실행 방어
   const lastLocalSaveRef = useRef(null); // 마지막으로 IndexedDB(lastWork)에 쓴 내용 — 변경 없으면 재저장 skip
   // 외부 최신본 안내 다이얼로그 ({ file } | null). file = {id, name, modifiedTime}
   const [remoteNewer, setRemoteNewer] = useState(null);
-  const [remoteCompare, setRemoteCompare] = useState(null); // { loading } | { error } | { remoteTree, diff } — 최신본 비교 자료
+  const [remoteCompare, setRemoteCompare] = useState(null); // { loading } | { error } | { remoteTree, diff, localEditAt, remoteEditAt } — 저장본 비교 자료
   // 같은 브라우저에서 중복 탭이 열렸을 때 표시하는 배너 (true면 "이미 다른 탭에서 열려 있어요")
   const [duplicateTab, setDuplicateTab] = useState(false);
   // 보기 모드: 'edit'(편집, 기본) | 'immerse'(몰입 — 편집 잠금 + 클릭한 노드 경로만 강조)
@@ -6199,8 +6253,14 @@ function App() {
   const pushHistory = useCallback((label, overrides) => {
     if (isApplyingHistoryRef.current) return;
     if (!tree) return;
+    // 모든 편집이 이곳을 지난다 → '이 기기에서 마지막으로 고친 시각' 갱신.
+    // 단 접기/펼치기처럼 보기 상태만 바꾸는 것(viewOnly)은 뺀다 — 훑어보기만 해도 "방금 고침"이 되면
+    // 저장본 비교 창의 '더 최신' 표시가 다시 엉뚱해진다.
+    const viewOnly = !!(overrides && overrides.viewOnly);
+    if (!viewOnly) noteLocalEdit();
     setHistory(h => {
       const snapshot = {
+        viewOnly,
         tree: cloneTree(tree),
         // 텍스트 편집 경로: setInputText가 이미 커밋된 뒤 디바운스에서 push되므로,
         // 클로저의 inputText(=새 텍스트)를 그대로 담으면 tree(옛것)와 어긋난다 → 호출측이 옛 텍스트를 넘김
@@ -6221,12 +6281,14 @@ function App() {
     setHistory(h => {
       if (h.length === 0) return h;
       const prev = h[h.length - 1];
+      if (!prev.viewOnly) noteLocalEdit();   // 되돌리기도 내용을 바꾸는 편집이다(접기/펼치기 되돌리기는 제외)
       // 현재 상태를 future에 푸시
       setFuture(f => [...f, {
         tree: tree ? cloneTree(tree) : null,
         inputText,
         selectedId,
         label: prev.label,
+        viewOnly: prev.viewOnly,
       }]);
       // 이전 상태로 복원
       isApplyingHistoryRef.current = true;
@@ -6250,12 +6312,14 @@ function App() {
     setFuture(f => {
       if (f.length === 0) return f;
       const next = f[f.length - 1];
+      if (!next.viewOnly) noteLocalEdit();
       // 현재 상태를 history에 푸시
       setHistory(h => [...h, {
         tree: tree ? cloneTree(tree) : null,
         inputText,
         selectedId,
         label: next.label,
+        viewOnly: next.viewOnly,
       }]);
       isApplyingHistoryRef.current = true;
       syncSourceRef.current = null;
@@ -6905,11 +6969,15 @@ function App() {
       ? { ...d, savedAt: payload.savedAt, name, nodeCount: stats.nodeCount, branches: stats.branches }
       : d);
     docListRef.current = nextList;
-    idbSetMany([
+    const entries = [
       ['lastWork', payload], // 기존 복원/드라이브 로직 호환용 미러
       [DOC_KEY(id), { ...payload, name }],
       ['docMeta', { currentId: id, list: nextList, folders: docFoldersRef.current || [] }],
-    ]);
+    ];
+    // 이 문서를 마지막으로 고친 시각도 같은 트랜잭션으로 남긴다(새로고침 뒤 저장본 비교 창이 읽는다)
+    const le = lastEditAtRef.current;
+    if (le.docId === id && le.at > 0) entries.push([EDITED_AT_KEY(id), le.at]);
+    idbSetMany(entries);
   }
   // 패널 열 때 목록·폴더를 IndexedDB에서 다시 읽어 화면에 반영(savedAt/이름/폴더 최신화)
   async function refreshDocList() {
@@ -7037,6 +7105,7 @@ function App() {
     docListRef.current = nextList;
     setDocList(nextList);
     idbDel(DOC_KEY(id));
+    idbDel(EDITED_AT_KEY(id));
     if (wasCurrent) {
       // 현재 문서를 지웠으면 가장 최근 문서로 이동 — flush 없이 곧장 로드(지운 슬롯 재생성 방지)
       const target = nextList.slice().sort((a, b) => (b.savedAt || 0) - (a.savedAt || 0))[0];
@@ -7453,7 +7522,7 @@ function App() {
     try {
       // 다른 기기 최신본 차단 — 자동저장과 같은 안전문 (수동 저장도 덮어쓰기 전에 반드시 확인)
       if (autoSaveRef.current.remotePending) {
-        setDriveStatus('다른 기기의 최신본 안내가 떠 있어요 — 먼저 선택해 주세요.');
+        setDriveStatus('저장본 비교 창이 떠 있어요 — 먼저 선택해 주세요.');
         return 'remote';
       }
       const remote = await checkRemoteNewer();
@@ -7462,7 +7531,7 @@ function App() {
         return 'busy';
       }
       if (remote) {
-        setDriveStatus('다른 기기에서 더 최신 작업본을 발견해 저장을 멈췄어요 — 안내 창에서 선택해 주세요.');
+        setDriveStatus('드라이브에 이 기기가 아직 확인하지 않은 저장본이 있어 저장을 멈췄어요 — 비교 창에서 선택해 주세요.');
         return 'remote';
       }
       // 자동저장과 동일한 규칙(접두어+날짜.버전, 설정된 보관 개수 유지, 과거 정리)으로 저장
@@ -7510,7 +7579,15 @@ function App() {
 
     // 저장할 내용 준비 (내용 직렬화는 serializeTreeContent와 동일 기준)
     const contentStr = serializeTreeContent(treeArg);
-    const payload = JSON.stringify({ version: APP_VERSION, savedAt: new Date().toISOString(), tree: JSON.parse(contentStr) }, null, 2);
+    // editedAt = 내용을 마지막으로 고친 시각. savedAt(올린 시각)과 따로 적어 둔다 — 고치지 않은 옛 내용을
+    // 다시 올리면 파일은 '방금 저장'이지만 내용은 옛것이라, 받는 쪽(저장본 비교 창)이 둘을 구분할 수 있어야 한다.
+    const editedAtMs = await getLocalEditTime(treeArg);
+    const payload = JSON.stringify({
+      version: APP_VERSION,
+      savedAt: new Date().toISOString(),
+      ...(editedAtMs ? { editedAt: new Date(editedAtMs).toISOString() } : {}),
+      tree: JSON.parse(contentStr),
+    }, null, 2);
 
     // 현재 메인 폴더 파일 목록 (충돌 감지가 의존하는 driveListFiles는 '메인만' 유지)
     const mainId = await driveGetOrCreateFolder();
@@ -7648,12 +7725,22 @@ function App() {
         if (!remoteTree) throw new Error('형식 오류');
         const localTree = autoSaveRef.current.tree;
         const diff = localTree ? diffTrees(localTree, remoteTree) : null;
+        // 양쪽 내용이 마지막으로 고쳐진 시각 — '더 최신' 표시의 근거(v3.115.1).
+        // 드라이브 쪽: 파일에 적힌 editedAt → 없으면 노드에 남은 시각 → 그것도 없으면 파일이 저장된 시각.
+        // 내용은 파일이 저장된 시각보다 나중에 고쳐졌을 수 없으므로(올린 기기의 시계가 빨랐던 경우) 저장 시각으로 눌러 둔다.
+        const localEditAt = localTree ? await getLocalEditTime(localTree) : null;
+        const fileAt = f.modifiedTime ? Date.parse(f.modifiedTime) : NaN;
+        let remoteEditAt = savedFileEditTime(data, remoteTree);
+        if (remoteEditAt && Number.isFinite(fileAt) && remoteEditAt > fileAt) remoteEditAt = fileAt;
+        if (!remoteEditAt && Number.isFinite(fileAt)) remoteEditAt = fileAt;
         // 내용 미리보기: 드라이브 목록 미리보기와 같은 형식(텍스트 앞 12줄)
         const lines = treeToText(remoteTree).split('\n');
         const PREVIEW_LINES = 12;
         if (!cancelled) setRemoteCompare({
           remoteTree,
           diff,
+          localEditAt,
+          remoteEditAt: remoteEditAt || null,
           textPreview: lines.slice(0, PREVIEW_LINES).join('\n'),
           textMore: Math.max(0, lines.length - PREVIEW_LINES),
         });
@@ -7683,7 +7770,7 @@ function App() {
     setEditingId(null);
     if (f.modifiedTime) setSyncedTime(f.modifiedTime); // 이 최신본은 확인·반영했음 (합친 결과는 다음 저장 때 새 버전으로)
     setRemoteNewer(null);
-    showToast(`🔀 "복원" 가지 아래에 최신본을 통째로 붙였어요 (노드 ${result.addedCount}개) — Ctrl+Z로 되돌릴 수 있어요`, { duration: 3500 });
+    showToast(`🔀 "복원" 가지 아래에 드라이브 저장본을 통째로 붙였어요 (노드 ${result.addedCount}개) — Ctrl+Z로 되돌릴 수 있어요`, { duration: 3500 });
   };
 
   // 🗑 Google Drive 저장 파일 삭제 (한 번 더 확인 — 현재 화면은 유지)
@@ -8007,6 +8094,9 @@ function App() {
       walk(safe, n => { if (!n.meta) n.meta = {}; });
       assignDefaultColors(safe);
       maybePushHistory('드라이브에서 불러오기');
+      // 불러오기는 '지금 고친 것'이 아니다 — 이 기기의 내용이 그 파일의 내용이 됐으므로
+      // 마지막 수정 시각도 그 파일의 것을 따른다(모르면 파일이 저장된 시각).
+      noteLocalEdit(savedFileEditTime(data, safe) || (modifiedTime ? Date.parse(modifiedTime) : 0) || Date.now());
       syncSourceRef.current = null;
       setTree(safe);
       setInputText(treeToText(safe));
@@ -8252,6 +8342,8 @@ function App() {
         now - lastCoalesceRef.current.time < COALESCE_MS) {
       // 같은 키로 연속 변경 - 히스토리 저장 스킵, 시간만 갱신
       lastCoalesceRef.current.time = now;
+      // 히스토리는 한 묶음이어도 '마지막으로 고친 시각'은 계속 따라간다(보기 상태만 바꾸는 변경 제외)
+      if (!(overrides && overrides.viewOnly)) noteLocalEdit();
       return;
     }
     pushHistory(label, overrides);
@@ -8901,7 +8993,7 @@ function App() {
     const node = findNode(tree, id);
     if (!node || !node.children || node.children.length === 0) return;
     const wasCollapsed = node.collapsed === true;
-    maybePushHistory(wasCollapsed ? '자식 펼치기' : '자식 접기');
+    maybePushHistory(wasCollapsed ? '자식 펼치기' : '자식 접기', null, { viewOnly: true });
     syncSourceRef.current = 'tree';
     setTree(prev => {
       const newTree = cloneTree(prev);
@@ -8919,7 +9011,7 @@ function App() {
     let anyCollapsed = false;
     walk(tree, n => { if (n.collapsed === true) anyCollapsed = true; });
     if (!anyCollapsed) { showToast('이미 모두 펼쳐져 있습니다'); return; }
-    maybePushHistory('전체 펼치기');
+    maybePushHistory('전체 펼치기', null, { viewOnly: true });
     syncSourceRef.current = 'tree';
     setTree(prev => {
       const newTree = cloneTree(prev);
@@ -8933,7 +9025,7 @@ function App() {
   // 1단계만 보기 — 루트의 직계 자식을 모두 접어 큰 가지만 보이게
   const collapseToFirstLevel = () => {
     if (!tree || !tree.children || tree.children.length === 0) return;
-    maybePushHistory('1단계만 보기');
+    maybePushHistory('1단계만 보기', null, { viewOnly: true });
     syncSourceRef.current = 'tree';
     setTree(prev => {
       const newTree = cloneTree(prev);
@@ -10144,7 +10236,7 @@ function App() {
         showToast('💾 저장중', { sticky: true });
         handleDriveSave().then((ok) => {
           // 성공은 짧게(1초), 실패·보류는 읽고 조치할 시간이 필요하니 3초
-          if (ok === 'remote') showToast('⚠️ 다른 기기의 최신본이 있어 저장을 멈췄어요 — 안내 창에서 선택해 주세요', { duration: 3000 });
+          if (ok === 'remote') showToast('⚠️ 드라이브에 아직 확인하지 않은 저장본이 있어 저장을 멈췄어요 — 비교 창에서 선택해 주세요', { duration: 3000 });
           else if (ok) showToast('✅ 구글 드라이브에 저장했어요', { duration: 1000 });
           else showToast('저장에 실패했어요 — 설정에서 상태를 확인해 주세요', { duration: 3000 });
         });
@@ -13274,36 +13366,74 @@ function App() {
             <div className="modal-header">
               <div>
                 <div className="modal-title">🔄 저장본 비교 — 어느 쪽을 쓸지 골라 주세요</div>
-                <div className="modal-subtitle">드라이브에 더 최신 작업본이 있어요. 두 맵을 펼쳐 비교한 뒤 아래에서 선택하세요. (선택 전엔 아무것도 바뀌지 않아요)</div>
+                <div className="modal-subtitle">드라이브에 이 기기가 아직 확인하지 않은 저장본이 있어요. 두 맵을 펼쳐 비교한 뒤 아래에서 선택하세요. (선택 전엔 아무것도 바뀌지 않아요)</div>
               </div>
               <button className="modal-close" onClick={() => setRemoteNewer(null)}>×</button>
             </div>
             <div className="modal-body cmp-body">
-              {/* 요약 카드: 이 기기 / 드라이브 최신본 */}
-              <div className="cmp-summary">
-                <div className="cmp-filecard">
-                  <div className="t">💻 이 기기(현재 화면)</div>
-                  <div className="m">{remoteCompare && remoteCompare.diff ? `노드 ${remoteCompare.diff.localCount}개` : '현재 화면'}</div>
-                </div>
-                <div className="cmp-filecard remote">
-                  <div className="t">☁️ 드라이브 최신본 <span className="cmp-newer">더 최신 ▲</span></div>
-                  <div className="m">
-                    {remoteCompare && remoteCompare.diff ? `노드 ${remoteCompare.diff.remoteCount}개` : ''}
-                    {remoteNewer.file && remoteNewer.file.modifiedTime ? `${remoteCompare && remoteCompare.diff ? ' · ' : ''}마지막 수정 ${new Date(remoteNewer.file.modifiedTime).toLocaleString()}` : ''}
+              {/* 요약 카드: 이 기기 / 드라이브 저장본 — 양쪽의 '마지막 수정' 시각을 나란히 보여 주고,
+                  내용이 더 나중에 고쳐진 쪽에만 '더 최신'을 붙인다.
+                  (v3.115.0까지는 이 기기 쪽 시각이 없었고, 비교 없이 늘 드라이브 쪽에 '더 최신'을 붙였다) */}
+              {(() => {
+                const rc = remoteCompare || {};
+                const diff = rc.diff || null;
+                const fmt = (ms) => new Date(ms).toLocaleString();
+                const fileAt = (remoteNewer.file && remoteNewer.file.modifiedTime) ? Date.parse(remoteNewer.file.modifiedTime) : NaN;
+                const lAt = rc.localEditAt || null, rAt = rc.remoteEditAt || null;
+                // 한쪽이라도 시각을 모르거나 차이가 1분 안쪽이면 어느 쪽에도 붙이지 않는다
+                const newer = (lAt && rAt && Math.abs(lAt - rAt) >= 60000) ? (lAt > rAt ? 'local' : 'remote') : null;
+                const badge = <span className="cmp-newer" title="내용이 더 나중에 고쳐진 쪽이에요. 노드가 더 많다는 뜻은 아니에요.">더 최신 ▲</span>;
+                // 내용을 고친 시각과 드라이브에 올라간 시각이 10분 넘게 벌어지면(예전 내용을 나중에 올린 경우) 둘 다 보여 준다
+                const showFileAt = Number.isFinite(fileAt) && (!rAt || Math.abs(fileAt - rAt) >= 10 * 60000);
+                const ready = !!rc.remoteTree;   // 내려받아 비교 자료가 준비됨
+                return (
+                  <div className="cmp-summary">
+                    <div className={`cmp-filecard${newer === 'local' ? ' newer' : ''}`}>
+                      <div className="t">💻 이 기기(현재 화면) {newer === 'local' && badge}</div>
+                      <div className="m">
+                        {diff ? `노드 ${diff.localCount}개` : '현재 화면'}
+                        {ready ? (lAt ? ` · 마지막 수정 ${fmt(lAt)}` : ' · 수정 시각 기록 없음') : ''}
+                      </div>
+                    </div>
+                    <div className={`cmp-filecard${newer === 'remote' ? ' newer' : ''}`}>
+                      <div className="t">☁️ 드라이브 저장본 {newer === 'remote' && badge}</div>
+                      <div className="m">
+                        {[
+                          diff ? `노드 ${diff.remoteCount}개` : '',
+                          (ready && rAt) ? `마지막 수정 ${fmt(rAt)}` : '',
+                          ((!ready || showFileAt) && Number.isFinite(fileAt)) ? `드라이브에 저장 ${fmt(fileAt)}` : '',
+                        ].filter(Boolean).join(' · ')}
+                      </div>
+                    </div>
                   </div>
-                </div>
-              </div>
-              {/* 차이 요약 배지 */}
-              {remoteCompare && remoteCompare.diff && (
-                <div className="cmp-diffbar">
-                  <span className="lg"><span className="dot add"></span>추가 {remoteCompare.diff.added.length}</span>
-                  <span className="lg"><span className="dot del"></span>삭제 {remoteCompare.diff.removed.length}</span>
-                  <span className="lg"><span className="dot chg"></span>변경 {remoteCompare.diff.changed.length}</span>
-                </div>
-              )}
+                );
+              })()}
+              {/* 차이 요약 — 어느 쪽에만 있는지가 드러나게 적는다(종전의 '추가/삭제'는 어느 쪽 기준인지 알 수 없었다) */}
+              {remoteCompare && remoteCompare.diff && (() => {
+                const d = remoteCompare.diff;
+                const onlyRemote = d.added.length, onlyLocal = d.removed.length;
+                return (
+                  <>
+                    <div className="cmp-diffbar">
+                      <span className="lg"><span className="dot add"></span>드라이브에만 있음 {onlyRemote}</span>
+                      <span className="lg"><span className="dot del"></span>이 기기에만 있음 {onlyLocal}</span>
+                      <span className="lg"><span className="dot chg"></span>이름이 다름 {d.changed.length}</span>
+                    </div>
+                    {/* 불러오기로 잃게 되는 것이 있으면 누르기 전에 알려 준다 */}
+                    {onlyLocal > 0 && (
+                      <div className="cmp-warn">
+                        ⚠ <b>드라이브 것 불러오기</b>를 누르면 이 기기에만 있는 <b>{onlyLocal}개</b>가 화면에서 사라져요 (Ctrl+Z로 되돌릴 수 있어요).
+                        {onlyRemote > 0
+                          ? <> <b>현재 유지 · 무시</b>를 누르면 드라이브에만 있는 {onlyRemote}개는 들어오지 않아요.</>
+                          : <> 드라이브에만 있는 노드는 없어요.</>}
+                      </div>
+                    )}
+                  </>
+                );
+              })()}
               {/* 좌우 2분할 아웃라인 비교 */}
               {(!remoteCompare || remoteCompare.loading) ? (
-                <div className="cmp-loading">최신본 내용을 내려받아 비교하는 중…</div>
+                <div className="cmp-loading">드라이브 저장본을 내려받아 비교하는 중…</div>
               ) : remoteCompare.error ? (
                 <div className="cmp-loading">비교 내용을 불러오지 못했어요 — 그래도 아래의 불러오기·무시·삭제는 쓸 수 있어요.</div>
               ) : (
@@ -13313,16 +13443,16 @@ function App() {
                     <div className="cmp-panebody"><CompareOutline root={tree} statusMap={remoteCmpStatus && remoteCmpStatus.local} /></div>
                   </div>
                   <div className="cmp-pane">
-                    <div className="cmp-ph">☁️ 드라이브 최신본</div>
+                    <div className="cmp-ph">☁️ 드라이브 저장본</div>
                     <div className="cmp-panebody"><CompareOutline root={remoteCompare.remoteTree} statusMap={remoteCmpStatus && remoteCmpStatus.remote} /></div>
                   </div>
                 </div>
               )}
             </div>
             <div className="cmp-note">
-              • <b>현재 유지 · 무시</b>: 드라이브 것은 안 가져오고 지금 화면 그대로 작업 계속 (이번 세션 동안 다시 안 물어봄)<br />
-              • <b>드라이브 것 불러오기</b>: 지금 화면을 드라이브 최신본으로 교체 (Ctrl+Z로 되돌릴 수 있어요)<br />
-              • <b>둘 합치기(Merge)</b>: 현재 맵은 그대로 두고 루트 아래 "복원" 가지로 최신본 전체를 붙임 (안전 — 아무것도 안 지움)<br />
+              • <b>현재 유지 · 무시</b>: 드라이브 것은 안 가져오고 지금 화면 그대로 작업 계속 (이 저장본은 다시 묻지 않고, 다음 저장 때 지금 화면이 드라이브에 올라가요)<br />
+              • <b>드라이브 것 불러오기</b>: 지금 화면을 드라이브 저장본으로 교체 (Ctrl+Z로 되돌릴 수 있어요)<br />
+              • <b>둘 합치기(Merge)</b>: 현재 맵은 그대로 두고 루트 아래 "복원" 가지로 드라이브 저장본 전체를 붙임 (안전 — 아무것도 안 지움)<br />
               • <b>Google Drive 저장 파일 삭제</b>: 드라이브의 저장 파일을 삭제(한 번 더 확인) — 현재 화면은 유지
             </div>
             <div className="modal-footer cmp-foot">
@@ -13351,8 +13481,8 @@ function App() {
                 className="btn primary"
                 disabled={!(remoteCompare && remoteCompare.remoteTree)}
                 title={remoteCompare && remoteCompare.error
-                  ? '최신본을 내려받지 못해 합치기를 쓸 수 없어요'
-                  : '루트 아래 "복원" 가지를 만들어 최신본 전체를 그 밑에 붙입니다 — 지금 화면은 그대로'}
+                  ? '드라이브 저장본을 내려받지 못해 합치기를 쓸 수 없어요'
+                  : '루트 아래 "복원" 가지를 만들어 드라이브 저장본 전체를 그 밑에 붙입니다 — 지금 화면은 그대로'}
                 onClick={handleMergeRemote}
               >
                 🔀 둘 합치기(Merge)
