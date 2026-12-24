@@ -423,7 +423,8 @@ SANITIZE_MAX_LABEL = <span class="n">5000</span>  <span class="c">// 라벨 글�
     <h4>About 화면 격리 — iframe sandbox</h4>
     <p>외부 안내 페이지(about.html)를 <code>&lt;iframe sandbox&gt;</code>로 감싸 <strong>스크립트 실행 권한을 부여하지 않는다</strong>(<code>allow-same-origin allow-popups</code>만). 정적 페이지라 정상 동작하면서, 혹시 모를 스크립트 주입을 차단한다.</p>
     <h4>같은 브라우저 중복 탭 감지 — BroadcastChannel</h4>
-    <p>같은 브라우저의 두 탭은 IndexedDB를 공유하므로 마지막 저장이 이기는(last-write-wins) 위험이 있다. <code>BroadcastChannel</code>로 who/here 프로토콜을 구성해, <strong>나중에 연 탭에만</strong> 경고 배너를 띄운다.</p>
+    <p>같은 브라우저의 두 창(탭)은 IndexedDB를 공유한다. v3.115.2부터 <em>서로 다른 문서</em>는 안전하게 함께 쓸 수 있으므로(아래 ⑩), 경고는 <strong>같은 문서가 두 창에 열려 있을 때만</strong> 양쪽에 띄운다 — 같은 문서는 여전히 나중에 저장한 쪽이 이긴다. 창마다 <code>doc</code> 메시지로 "내가 보는 문서"를 알리고(열 때·문서를 바꿀 때·20초마다), 닫힐 때 <code>bye</code>를 보낸다. 2분 30초 동안 소식이 없는 창은 없는 것으로 본다. 아래 문단은 v3.115.1까지의 who/here 방식에 대한 기록이다(옛 버전 창을 알아보는 데 지금도 쓰인다).</p>
+    <p>(v3.115.1까지) <code>BroadcastChannel</code>로 who/here 프로토콜을 구성해, <strong>나중에 연 탭에만</strong> 경고 배너를 띄웠다.</p>
     <p>여기엔 시뮬레이션 검증이 잡아낸 버그가 하나 있다 — <code>here</code> 응답은 브로드캐스트라 <em>모든 탭</em>에 퍼지므로, 셋째 탭이 열리면 첫째 탭에도 배너가 뜨는 오류였다. "누군가의 <code>who</code>에 응답한 적이 있으면 나는 기존 탭"이라는 <code>isExistingTab</code> 플래그로 남의 <code>here</code>를 무시하게 해 해결했다. 탭 순서·동시 열림을 포함한 9개 시나리오로 검증.</p>
   </section>
 
@@ -506,6 +507,13 @@ SANITIZE_MAX_LABEL = <span class="n">5000</span>  <span class="c">// 라벨 글�
     <h4>⑨ 저장본 비교의 "더 최신" — 감지 기준과 표시 기준은 다르다 (v3.115.1)</h4>
     <p>비교 창을 <em>띄우는</em> 기준은 "드라이브 최신 파일의 <code>modifiedTime</code>이 이 기기의 기준 시각(<code>driveSyncedTime</code> — 마지막으로 저장·불러오기·무시한 파일의 시각)보다 늦다"이다. 이것은 <strong>"이 기기가 아직 보지 못한 저장본이 있다"</strong>는 뜻일 뿐, 그 저장본의 <em>내용</em>이 이 기기의 내용보다 새롭다는 뜻이 아니다 — 고치지 않은 옛 내용도 다시 올리면 파일은 "방금 저장"이 된다(다른 기기에서 "현재 유지 · 무시"를 고른 뒤의 자동저장, 모바일의 수동 저장이 그렇다). v3.115.0까지는 이 둘을 구분하지 않고 드라이브 쪽에 무조건 "더 최신"을 붙였고, 이 기기 쪽 시각은 표시조차 하지 않았다.</p>
     <p>그래서 <em>표시</em>는 <strong>내용이 마지막으로 고쳐진 시각</strong>으로 따로 계산한다. 이 기기: <code>lastEditAtRef</code>(모든 편집이 지나는 <code>pushHistory</code>·undo·redo에서 갱신, 접기/펼치기 같은 보기 상태 변경은 <code>viewOnly</code>로 제외) → 새로고침 뒤에는 <code>editedAt:&lt;문서id&gt;</code> 키 → 그리고 노드의 <code>createdAt/updatedAt</code> 최댓값(<code>treeLastEditTime</code>) 중 늦은 값. 드라이브: 파일 최상위의 <code>editedAt</code>(올릴 때 함께 기록, <code>savedAt</code>과 별개) → 없으면(옛 파일·모바일) 노드 시각 → 그것도 없으면 파일 시각. 한쪽이라도 모르거나 1분 이내 차이면 어느 쪽에도 붙이지 않는다. 내용 시각과 파일 시각이 10분 넘게 벌어지면 둘 다 보여 준다.</p>
+
+    <h4>⑩ 창 여러 개 — 문서 목록은 '바꾼 것만' 쓴다 (v3.115.2)</h4>
+    <p>문서 내용은 문서마다 저장 자리(<code>doc:&lt;id&gt;</code>)가 따로라 창끼리 섞이지 않는다. 문제는 <strong>공유 자료인 문서 목록</strong> <code>docMeta = { currentId, list, folders }</code>였다. 쓰는 쪽(<code>persistDocMeta</code>, <code>writeActiveDoc</code>)이 메모리의 목록 전체를 그대로 put했기 때문에, 창이 둘이면 나중에 쓴 창의 <em>낡은 목록</em>이 다른 창의 변경(새 문서·이름·폴더·삭제)을 되돌렸다. 가장 나쁜 결과는 "내 문서가 목록에서 빠짐 → 문서 관리자를 열어 그 목록을 읽어 들임 → <code>writeActiveDoc</code>의 '목록에 없는 문서는 쓰지 않는다' 방어에 걸려 저장이 조용히 멈춤"이었다.</p>
+    <p>해결은 세 가지 원칙이다. <strong>① 읽고-고쳐-쓰기를 한 트랜잭션으로</strong>(<code>idbUpdateDocMeta</code>) — IndexedDB는 같은 스토어의 쓰기 트랜잭션을 차례로 처리하므로 창끼리 끼어들 수 없다. <strong>② 차이만 반영</strong> — <code>persistDocMeta</code>는 호출부를 그대로 둔 채, 이 창이 마지막으로 저장소와 맞춘 기준(<code>docMetaBaseRef</code>)과 지금 목록의 차이(<code>diffById</code>: 추가·삭제·바뀐 필드)만 저장소의 현재 목록에 적용한다(<code>applyDocMetaOps</code>). <code>writeActiveDoc</code>은 자기 문서 항목의 네 필드만 고친다. <strong>③ 바꾼 것이 없으면 쓰지 않는다</strong> — 종전엔 문서 전환·창 숨김·닫힘 때 현재 문서를 무조건 되써서, 손대지 않은 창이 다른 창의 새 저장을 옛 내용으로 덮었다. 이제 <code>lastLocalSaveRef</code>(이 창이 마지막으로 쓴 내용)·<code>dirtyRef</code>(편집 통과점에서 표시)로 '이 창의 변경'인지 가리고, 변경이 아닌 쓰기는 트랜잭션 안에서 저장 자리의 <code>savedAt</code>이 이 창이 아는 값(<code>docKnownAtRef</code>)과 다르면(= 다른 창이 그 사이 저장) 건너뛴다.</p>
+    <p>삭제와 편집이 부딪힐 때는 <strong>편집한 내용을 잃지 않는 쪽</strong>을 택했다: 다른 창이 지운 문서를 열어 둔 창이 가만히 있으면 지워진 채로 두지만, 그 창에서 내용을 고쳐 저장하면 문서를 목록에 되살린다. 같은 규칙이 옛 버전 창(목록을 통째로 덮어씀)이나 모바일 페이지와 섞여 쓰일 때도 새 버전 창의 문서를 지킨다. 창마다 보던 문서는 <code>sessionStorage['bb_tab_doc']</code>에 기억해, 새로고침하면 '마지막에 저장된 문서'가 아니라 그 창의 문서를 연다.</p>
+    <p>드라이브는 폴더당 '가장 최근 파일'이 최신본이고 파일에 문서 구분이 없어서, 두 창이 서로 다른 문서를 저장하면 상대의 파일이 "아직 확인하지 않은 새 저장본"으로 보였다. 파일 최상위에 <code>docId</code>와 <code>inst</code>(이 브라우저를 가리키는 임의 값)를 적고, 최신 파일이 <em>이 브라우저의, 지금도 목록에 있는, 다른 문서</em>의 것이면 비교 창 없이 지나간다(<code>isOtherLocalDocFile</code>). 그 밖의 경우(같은 문서·다른 기기·표시 없는 옛 파일·목록에 없는 문서)는 종전대로 사용자에게 묻는다 — 판정이 애매하면 묻는 쪽으로 둔 것이다.</p>
+    <div class="callout"><span class="ic">⚠️</span><div><strong>남은 한계</strong>: 같은 문서를 두 창에서 동시에 고치면 나중에 저장한 쪽이 남는다(경고로 알림). 드라이브는 여전히 문서별이 아니라 폴더당 최신본 하나이며 백업 보관 수도 문서별이 아니다. <code>mobile.html</code>은 아직 목록을 통째로 쓴다.</div></div>
   </section>
 
   <footer>
